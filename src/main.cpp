@@ -30,15 +30,15 @@ CarMode carMode;
 Instruction instruction;
 
 int sensorLM, sensorL, sensorC, sensorR, sensorRM;
-const float sensorLMW = -1.5, sensorLW = -0.75, sensorCW = 0, sensorRW = 0.75, sensorRMW = 1.5;
+const float sensorLMW = -1.5, sensorLW = -0.95, sensorCW = 0, sensorRW = 0.95, sensorRMW = 1.5;
 float sensorSum, sensorAvg;
 
 float error = 0, previousError = 0;
 float Kp = 18, Ki = 0.00, Kd = 10.00;
 float lineFollowerBaseSpeed = 140;
 float lineFollowerLeftBaseSpeed = lineFollowerBaseSpeed;
-float lineFollowerRightBaseSpeed = 0.85 * lineFollowerBaseSpeed;
-float I = 0;
+float lineFollowerRightBaseSpeed = lineFollowerBaseSpeed;
+float P = 0, I = 0, D = 0;
 
 bool canFollowLine;
 
@@ -52,8 +52,8 @@ const int maxParametersToCalibrate = 5;
 const int LEFT_FWD  = 255;
 const int RIGHT_FWD = 255;
 
-const int LEFT_BWD  = 170;
-const int RIGHT_BWD = 170;
+const int LEFT_BWD  = 255;
+const int RIGHT_BWD = 255;
 
 
 void setup() {
@@ -79,7 +79,6 @@ void setup() {
 }
 
 void loop() {
-
   if (bluetoothDevice.available() >= 2) readInstruction();
   else instruction = {0, 0, false};
   
@@ -181,8 +180,10 @@ void driverControl() {
 
 void lineFollowerControl() {
   if (instruction.type == 'L'){
-    if (instruction.value == 0) canFollowLine = false;
-    else if (instruction.value == 1) canFollowLine = true;
+    if (instruction.value == 0) {
+      canFollowLine = false;
+      P = I = D = 0;
+    } else if (instruction.value == 1) canFollowLine = true;
     
     instruction.processed = true;
   } 
@@ -282,55 +283,46 @@ void stop() {
   motorRight.stop();
 }
 
-void pid() {
+void pid()  {
   sensorSum = 0;
   sensorAvg = 0;
 
-  sensorAvg =  sensorLM * sensorLMW + 
-                sensorL  * sensorLW  +
-                sensorC  * sensorCW  +
-                sensorR  * sensorRW  +
-                sensorRM * sensorRMW;
+  sensorAvg = sensorLM * sensorLMW + 
+              sensorL  * sensorLW  +
+              sensorC  * sensorCW  +
+              sensorR  * sensorRW  +
+              sensorRM * sensorRMW;
   sensorSum = sensorLM + sensorL + sensorC + sensorR + sensorRM;
 
-  if (sensorSum != 0) error = sensorAvg / sensorSum;
+  if (sensorSum != 0) {
+    error = sensorAvg / sensorSum;
+  } else {
+    error = previousError;
+  }
+  
+  // Adjust error for extreme cases
+  if (sensorLM == 1 && sensorL == 0) {  // Far left only
+    error = -3;  // Stronger than normal -2
+  }
+  if (sensorRM == 1 && sensorR == 0) {  // Far right only
+    error = 3;   // Stronger than normal 2
+  }
 
-  float P = error;
+  P = error;
   I += error;
-  float D = error - previousError;
-
+  I = constrain(I, -100, 100);
+  D = error - previousError;
   previousError = error;
 
   float correction = Kp * P + Ki * I + Kd * D;
-  int leftSpeed = constrain(lineFollowerBaseSpeed + correction, 0, 255);
-  int rightSpeed = constrain(lineFollowerBaseSpeed - correction, 0, 255);
+  correction = constrain(correction, -150, 150);  // Allow bigger corrections
+  
+  int leftSpeed = constrain(lineFollowerLeftBaseSpeed + correction, 0, 255);
+  int rightSpeed = constrain(lineFollowerRightBaseSpeed - correction, 0, 255);
 
-  Serial.println("╔════════════════════════════════════════════════════════╗");
-  Serial.print("║ P: ");
-  Serial.print(P, 3);
-  Serial.print("\t│ I: ");
-  Serial.print(I, 3);
-  Serial.print("\t│ D: ");
-  Serial.print(D, 3);
-  Serial.println("\t║");
-  Serial.println("╟────────────────────────────────────────────────────────╢");
-  Serial.print("║ Error: ");
-  Serial.print(error, 3);
-  Serial.print("\t│ Correction: ");
-  Serial.print(correction, 2);
-  Serial.println("\t\t║");
-  Serial.println("╟────────────────────────────────────────────────────────╢");
-  Serial.print("║ Left: ");
-  Serial.print(leftSpeed);
-  Serial.print("\t│ Right: ");
-  Serial.print(rightSpeed);
-  Serial.println("\t\t\t║");
-  Serial.println("╚════════════════════════════════════════════════════════╝");
-  Serial.println();
-  // delay(1000);
-  // printIRData();
   forward(leftSpeed, rightSpeed);
 }
+
 
 void readIRData() {
   // The sensor module I used was a digital one
